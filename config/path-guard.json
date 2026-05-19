@@ -1,0 +1,6 @@
+{
+  "warn_missing": true,
+  "dedupe": true,
+  "marker_begin": "# >>> path-guard >>>",
+  "marker_end": "# <<< path-guard <<<"
+}
