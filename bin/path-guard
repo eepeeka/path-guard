@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -u
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=../lib/path_guard.sh
+. "$SCRIPT_DIR/../lib/path_guard.sh"
+
+CONFIG_FILE="$SCRIPT_DIR/../config/path-guard.json"
+PROFILE_FILE="${HOME}/.profile"
+ACTION=check
+STRICT=0
+BEGIN_MARKER='# >>> path-guard >>>'
+END_MARKER='# <<< path-guard <<<'
+WARN_MISSING=1
+
+usage() {
+  cat <<'USAGE'
+usage: path-guard [--check|--write|--emit] [--profile FILE] [--config FILE] [--strict]
+
+  --check       report duplicates and missing directories (default)
+  --write       replace the managed block in the profile
+  --emit        print the managed block
+  --profile F   profile path, default $HOME/.profile
+  --config F    JSON config path
+  --strict      fail on missing directories during --write
+USAGE
+}
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -c|--config)
+      if [[ $# -lt 2 ]]; then printf 'missing value for %s\n' "$1" >&2; exit 2; fi
+      CONFIG_FILE=$2
+      shift 2
+      ;;
+    -p|--profile)
+      if [[ $# -lt 2 ]]; then printf 'missing value for %s\n' "$1" >&2; exit 2; fi
+      PROFILE_FILE=$2
+      shift 2
+      ;;
+    --check) ACTION=check; shift ;;
+    --write) ACTION=write; shift ;;
+    --emit) ACTION=emit; shift ;;
+    --strict) STRICT=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) printf 'unknown option: %s\n' "$1" >&2; exit 2 ;;
+  esac
+done
+
+PROFILE_FILE=$(pg_expand_tilde "$PROFILE_FILE")
+
+if [[ -f $CONFIG_FILE ]]; then
+  BEGIN_MARKER=$(pg_config_string marker_begin "$BEGIN_MARKER")
+  END_MARKER=$(pg_config_string marker_end "$END_MARKER")
+  if ! pg_config_bool warn_missing true; then
+    WARN_MISSING=0
+  fi
+fi
+
+if [[ $ACTION == emit ]]; then
+  pg_render_block "$BEGIN_MARKER" "$END_MARKER" "$(pg_dedupe_path "$PATH")"
+  exit 0
+fi
+
+if [[ $ACTION == write ]]; then
+  deduped=$(pg_dedupe_path "$PATH")
+  missing=''
+  if [[ $WARN_MISSING -eq 1 ]]; then
+    missing=$(pg_missing_dirs "$deduped")
+  fi
+  if [[ -n $missing ]]; then
+    while IFS= read -r entry; do printf 'missing    %s\n' "$entry"; done <<< "$missing"
+    if [[ $STRICT -eq 1 ]]; then
+      printf 'exit       1\n'
+      exit 1
+    fi
+  fi
+  if ! pg_write_block "$PROFILE_FILE" "$BEGIN_MARKER" "$END_MARKER" "$deduped"; then
+    exit 2
+  fi
+  count=$(printf '%s' "$deduped" | tr ':' '\n' | wc -l | tr -d ' ')
+  printf 'wrote      %s\n' "$PROFILE_FILE"
+  printf 'entries    %s\n' "$count"
+  printf 'exit       0\n'
+  exit 0
+fi
+
+target=''
+source_note='current PATH'
+if [[ -f $PROFILE_FILE ]]; then
+  block_path=$(pg_read_block "$PROFILE_FILE" "$BEGIN_MARKER" "$END_MARKER" | pg_extract_path_line)
+  if [[ -n $block_path ]]; then
+    target=$block_path
+    source_note="$PROFILE_FILE block"
+  fi
+fi
+if [[ -z $target ]]; then
+  target=$PATH
+fi
+
+duplicates=$(pg_duplicate_entries "$target")
+missing=''
+if [[ $WARN_MISSING -eq 1 ]]; then
+  missing=$(pg_missing_dirs "$target")
+fi
+
+status=0
+if [[ -n $duplicates ]]; then
+  while IFS= read -r entry; do printf 'duplicate  %s\n' "$entry"; done <<< "$duplicates"
+  status=1
+fi
+if [[ -n $missing ]]; then
+  while IFS= read -r entry; do printf 'missing    %s\n' "$entry"; done <<< "$missing"
+  status=1
+fi
+if [[ $status -eq 0 ]]; then
+  printf 'ok         %s\n' "$source_note"
+fi
+printf 'exit       %s\n' "$status"
+exit "$status"
