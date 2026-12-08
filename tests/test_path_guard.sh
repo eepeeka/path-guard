@@ -27,6 +27,12 @@ test_dedupe() {
   check_eq "dedupe preserves first order" "/a:/b:/c" "$actual"
 }
 
+test_empty_path() {
+  local actual
+  actual=$(pg_dedupe_path "::/only::")
+  check_eq "empty segments removed" "/only" "$actual"
+}
+
 test_duplicates() {
   local actual
   actual=$(pg_duplicate_entries "/dup:/keep:/dup:/dup")
@@ -57,6 +63,7 @@ test_write_block() {
 }
 
 test_dedupe
+test_empty_path
 test_duplicates
 test_missing
 test_variable_skip
